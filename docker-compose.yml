@@ -7,6 +7,7 @@ name: cnv_bitnet2b_model
 
 services:
   cnv_bitnet2b_model:
+    extra_hosts: ["host.docker.internal:host-gateway"]  # reaches services published on the host
     build: .
     image: cnv_bitnet2b_model:latest
     restart: unless-stopped
