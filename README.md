@@ -4,9 +4,12 @@ The one place Microsoft's BitNet b1.58 2B4T is served. Projects send it chat tur
 model themselves. It has the same admin page, tokens, rate limits, metrics, settings and update checks as
 `CNV_MiniCPM52B_Model` and `DSC_Laya_Model`.
 
-BitNet is run in this process on the CPU with `transformers`. Ollama and stock llama.cpp cannot load Microsoft's GGUF
-(`unsupported tensor "blk.0.ffn_down.weight" size overflows`), and bitnet.cpp's kernels are not used here. Expect the
-small memory footprint, not the speed the model card shows for bitnet.cpp.
+BitNet runs on the CPU with one of two engines (setting **Engine**, `SERVICE_ENGINE`, restart):
+
+- `transformers` (default): in this process. It has no BitNet kernels, so expect the small memory footprint, not the speed the model card shows. Works everywhere, supports project models.
+- `bitnet.cpp`: a `llama-server` built from Microsoft's bitnet.cpp into the **Docker image only** (`/usr/local/bin/llama-server`, `SERVICE_CPP_SERVER` overrides the name). It uses the i2_s CPU kernels and is much faster. It reads the GGUF weights (`microsoft/BitNet-b1.58-2B-4T-gguf`, about 1.2 GB): after switching, press Download on the Updates card. Project models are not supported with it (a call with `project` falls back to the base model). `dtype` has no effect. CPU threads apply by restarting the server (the next call pays the load). Roughly 5 times the tokens per second of `transformers` on one test machine (about 17 against 3, a few short prompts; not a benchmark).
+
+Ollama and stock llama.cpp cannot load Microsoft's GGUF (`unsupported tensor "blk.0.ffn_down.weight" size overflows`); only the bitnet.cpp fork can.
 
 ## API
 
@@ -52,10 +55,10 @@ the shared models volume; the other replicas notice within a few seconds and loa
 On first run, open `/admin/` → Updates → Download. Until weights are downloaded, `/health` reports `ready: false` and inference returns 503. Loading never downloads. See [download steps and curl alternative](docs/guide-web-ui.md#downloaded-weights).
 
 ```bash
-docker compose up -d --build        # http://<host>:29201
+docker compose --env-file .env.compose up -d --build        # http://<host>:29201
 ```
 
-Without Docker: `run.bat` (uv, listens on `127.0.0.1:29201`). The admin Download action downloads about 1.2 GB. Each replica holds
+Without Docker: `run.bat` (uv, listens on `127.0.0.1:29201`). The admin Download action downloads about 1.2 GB. The admin **Model variant** card chooses the number format this machine can hold. Each replica holds
 the unpacked model in RAM (about 5 GB), so `SERVICE_REPLICAS` multiplies memory use. See `deployment.md`.
 
 ## Tests

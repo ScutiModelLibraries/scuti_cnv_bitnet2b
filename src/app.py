@@ -23,6 +23,8 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field
 
+import hardware
+import variants
 from disconnect import CallerGone, Measure, first_piece
 from cache import AnswerCache
 from engine import DEFAULT_MODEL, BitNetEngine, EngineError, default_marker
@@ -71,6 +73,10 @@ class Threads(BaseModel):
     num_thread: int = Field(ge=1, le=256)
 
 
+class VariantChoice(BaseModel):
+    id: str = Field(min_length=1, max_length=64)
+
+
 def create_app(client: BitNetEngine | None = None, admin_password: str | None = None,
                tokens: TokenStore | None = None, warm: bool = False,
                updates: Updates | None = None, check_hours: float = 0, max_inflight: int | None = None,
@@ -82,7 +88,8 @@ def create_app(client: BitNetEngine | None = None, admin_password: str | None = 
     `max_inflight` and `cache_size` and keeps them live; without it they stay fixed."""
     tokens = tokens or TokenStore(os.environ.get("SERVICE_TOKENS_FILE", "tokens.json"))
     client = client or BitNetEngine(config.get("model") if config else os.environ.get("SERVICE_MODEL", DEFAULT_MODEL),
-                                    dtype=config.get("dtype") if config else "bfloat16", marker=default_marker())
+                                    dtype=config.get("dtype") if config else "bfloat16",
+                                    engine=config.get("engine") if config else os.environ.get("SERVICE_ENGINE", "transformers"), marker=default_marker())
     inflight = 0
     cache = AnswerCache()
 
@@ -97,7 +104,7 @@ def create_app(client: BitNetEngine | None = None, admin_password: str | None = 
             max_inflight if max_inflight is not None else int(os.environ.get("SERVICE_MAX_INFLIGHT") or 0))
         return value or 4
 
-    updates = updates or Updates(client.model, cached_sha=lambda: client.cached_sha(), remote_sha=lambda: client.remote_sha(),
+    updates = updates or Updates(client.repo, cached_sha=lambda: client.cached_sha(), remote_sha=lambda: client.remote_sha(),
                                  download=lambda: client.pull(), unload=lambda: client.unload(),
                                  description="Looks for newer model weights on the Hugging Face Hub without downloading.",
                                  reload_note="Weights downloaded. Every replica drops the old copy within a few seconds and loads the new weights on its next request.")
@@ -199,7 +206,7 @@ def create_app(client: BitNetEngine | None = None, admin_password: str | None = 
 
     @app.get("/health")
     async def health() -> dict[str, Any]:
-        return {"status": "ok", "model": client.model, "ready": client.ready,
+        return {"status": "ok", "model": client.repo, "ready": client.ready,
                 "num_thread": client.num_thread, "project_models": client.projects()}
 
     def build(reply: dict[str, Any], started: float) -> dict[str, Any]:
@@ -304,6 +311,33 @@ def create_app(client: BitNetEngine | None = None, admin_password: str | None = 
         settings.save(tokens.settings_path, num_thread=body.num_thread)
         return {"num_thread": client.num_thread}
 
+    async def variant_rows() -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        """What this machine has, and every number format with its estimate and whether it fits. Read when asked, never cached."""
+        hw = await asyncio.to_thread(hardware.probe)
+        return hw, variants.listing(hw, client.dtype, await client.downloaded())
+
+    @app.get("/admin/variants", dependencies=[Depends(admin)])
+    async def list_variants() -> dict[str, Any]:
+        hw, rows = await variant_rows()
+        return {"hardware": hw, "summary": hardware.describe(hw), "variants": rows,
+                "estimate": "Memory figures are the ones in this service's README; not measured."}
+
+    @app.put("/admin/variant", dependencies=[Depends(admin)])
+    async def choose_variant(body: VariantChoice) -> dict[str, Any]:
+        """Saves the number format. It is read at start, so a restart applies it."""
+        if config is None:
+            raise HTTPException(409, "Settings are fixed in this setup")
+        row = variants.find((await variant_rows())[1], body.id)
+        if row is None:
+            raise HTTPException(404, "No such variant.")
+        if row["fits"] is False:
+            raise HTTPException(409, row["reason"])
+        try:
+            config.set({"dtype": row["dtype"]})
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from None
+        return {"saved": row["id"], "restart_required": not row["current"], "downloaded": row["downloaded"]}
+
     @app.get("/admin/workers", dependencies=[Depends(admin)])
     def workers() -> dict[str, Any]:
         """Read-only: the replica count is a Docker Compose setting the service cannot change."""
@@ -388,19 +422,18 @@ def main() -> None:
 
     import uvicorn
 
-    if "--dotenv" in sys.argv[1:]:  # run.bat asks for it; a plain `python src/app.py` and Docker never read .env
-        env_file = Path(__file__).resolve().parents[1] / ".env"
-        if env_file.is_file():
-            names = settings.load_env_file(env_file)
-            print(f".env: loaded {', '.join(names) or 'no variables'} (names only; a real environment variable wins)", flush=True)
-        else:
-            print(".env: no file in the service folder", flush=True)
+    if "--dotenv" in sys.argv[1:]:  # run.bat asks for it; a plain `python src/app.py` and Docker never read .env files
+        loaded = settings.load_env_files(Path(__file__).resolve().parents[1])
+        for name, names in loaded.items():
+            print(f"{name}: loaded {', '.join(names) or 'no variables'} (names only; a real environment variable wins)", flush=True)
+        if not loaded:
+            print(".env.local / .env: no file in the service folder", flush=True)
     settings.apply_models_dir()  # SERVICE_MODELS_DIR -> HF_HOME / OLLAMA_MODELS
 
     store = TokenStore(os.environ.get("SERVICE_TOKENS_FILE", "tokens.json"))
     config = settings.Config(store.settings_path, SETTINGS)
     client = BitNetEngine(config.get("model"), projects_dir=config.get("project_models_dir"),
-                          max_projects=config.get("max_project_models"), dtype=config.get("dtype"),
+                          max_projects=config.get("max_project_models"), dtype=config.get("dtype"), engine=config.get("engine"),
                           marker=default_marker())
     saved = settings.load(store.settings_path)
     threads = saved.get("num_thread") or os.environ.get("SERVICE_NUM_THREAD", "").strip()
