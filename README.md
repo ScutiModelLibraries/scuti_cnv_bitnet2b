@@ -4,7 +4,7 @@ Microsoft [BitNet b1.58 2B4T](https://huggingface.co/microsoft/bitnet-b1.58-2B-4
 
 `transformers` has no BitNet kernels, so expect the small model size, not the speed `bitnet.cpp` shows (the old service measured about 3 tokens a second against 17 on one machine). The unpacked model takes about 5 GB of RAM.
 
-This library has not been run against the real model yet; its tests use stand-ins.
+Run against the real model on 2026-12-13 (Windows 11, CPU): loading, `chat`, `stream_chat` and stopping a stream early worked, at about 2 to 3 tokens a second. The unit tests use stand-ins.
 
 ## Install
 
