@@ -9,7 +9,7 @@ This library has not been run against the real model yet; its tests use stand-in
 ## Install
 
 ```bash
-uv add "scuti-cnv-bitnet2b @ git+https://github.com/ScutiModelServices/CNV_BitNet2B_Model.git"
+uv add "scuti-cnv-bitnet2b @ git+https://github.com/ModelLibraries/scuti_cnv_bitnet2b.git"
 ```
 
 On Linux, PyPI's `torch` also pulls the CUDA wheels. For the CPU-only build, add this to **your** project's `pyproject.toml` (index settings do not carry over from a library):
