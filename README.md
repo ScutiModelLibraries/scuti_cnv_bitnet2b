@@ -9,7 +9,7 @@ Run against the real model on 2026-12-13 (Windows 11, CPU): loading, `chat`, `st
 ## Install
 
 ```bash
-uv add "scuti-cnv-bitnet2b @ git+https://github.com/ModelLibraries/scuti_cnv_bitnet2b.git"
+uv add "scuti-cnv-bitnet2b @ git+https://github.com/ScutiModelLibraries/scuti_cnv_bitnet2b.git"
 ```
 
 On Linux, PyPI's `torch` also pulls the CUDA wheels. For the CPU-only build, add this to **your** project's `pyproject.toml` (index settings do not carry over from a library):
